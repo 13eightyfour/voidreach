@@ -1,0 +1,13 @@
+.git
+.github
+.claude
+.vr-cache
+node_modules
+css
+tools
+*.md
+index.html
+js/render
+js/ui
+js/net
+js/main.js

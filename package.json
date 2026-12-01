@@ -1,0 +1,11 @@
+{
+  "name": "voidreach",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "A space-age empire game in a shared, persistent universe (Three.js)",
+  "scripts": {
+    "serve": "node tools/serve.js 8093",
+    "test": "node tools/e2e.js"
+  }
+}

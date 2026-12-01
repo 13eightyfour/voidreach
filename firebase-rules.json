@@ -1,0 +1,48 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "vr": {
+      "meta": { ".read": true },
+      "lobby": {
+        "$uid": {
+          ".read": "auth != null && auth.uid === $uid",
+          ".write": "auth != null && auth.uid === $uid",
+          ".validate": "newData.hasChildren(['name', 'at']) && newData.child('name').isString() && newData.child('name').val().length >= 1 && newData.child('name').val().length <= 24 && newData.child('at').val() === now",
+          "name": { ".validate": true },
+          "at": { ".validate": true },
+          "$other": { ".validate": false }
+        }
+      },
+      "who": {
+        "$uid": { ".read": "auth != null && auth.uid === $uid" }
+      },
+      "u": {
+        "$uni": {
+          "pub": { ".read": true },
+          "priv": {
+            "$uid": { ".read": "auth != null && auth.uid === $uid" }
+          },
+          "cmd": {
+            "$uid": {
+              "$id": {
+                ".write": "auth != null && auth.uid === $uid && !data.exists() && newData.exists()",
+                ".validate": "newData.hasChildren(['type', 'd', 'at']) && newData.child('type').isString() && newData.child('type').val().length <= 16 && newData.child('d').isString() && newData.child('d').val().length <= 2000 && newData.child('at').val() === now",
+                "type": { ".validate": true },
+                "d": { ".validate": true },
+                "at": { ".validate": true },
+                "$other": { ".validate": false }
+              }
+            }
+          },
+          "seen": {
+            "$uid": {
+              ".write": "auth != null && auth.uid === $uid",
+              ".validate": "newData.val() === now"
+            }
+          }
+        }
+      }
+    }
+  }
+}

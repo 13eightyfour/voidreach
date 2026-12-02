@@ -9,7 +9,7 @@ import {
   lvl, tech, buildingCost, buildingTime, buildingMax, buildingName, techCost, techTime, techLabNeed, unitTime, fleetSpeed,
   planLegs, refuelMs, fuelCost, cargoCap, fastestPath, dist, isWarship, maxShipsPerMission, countShips, SIZE_NAMES, legMs,
 } from '../game/rules.js';
-import { esc, num, costHtml, fmtDur, clock, ago, liveRes, RES_LABEL, RES_CLASS } from './format.js';
+import { esc, num, costHtml, affordInfo, fmtDur, clock, ago, liveRes, RES_LABEL, RES_CLASS } from './format.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const shipsText = (ships) => Object.entries(ships || {}).filter(([, n]) => n > 0).map(([k, n]) => `${n} ${(SHIPS[k] || DEFENCES[k] || { name: k }).name}`).join(', ') || 'none';
@@ -31,6 +31,8 @@ export class UI {
     this.panel.addEventListener('click', (e) => this.onClick(e));
     this.drawer.addEventListener('click', (e) => this.onClick(e));
     $('#modal').addEventListener('click', (e) => this.onClick(e));
+    this.panel.addEventListener('input', (e) => { if (e.target.dataset.count) this.updateAfford(); });
+    this.drawer.addEventListener('change', (e) => { if (e.target.id === 'pay-from') { this.payFrom = +e.target.value; this.renderDrawer(true); } });
     this.panel.addEventListener('focusout', () => setTimeout(() => { if (this.panelDirty && !this.panel.contains(document.activeElement)) this.renderPlanet(); }, 50));
   }
 
@@ -85,9 +87,44 @@ export class UI {
     this.renderTop();
   }
 
+  // a line under each cost saying whether this planet can pay, filled in by tick()
+  affordSlot(p, cost, unit = '') {
+    return `<div class="aff" data-aff="${p}" data-cost="${cost.join(',')}" ${unit ? `data-unit="${unit}"` : ''}></div>`;
+  }
+
+  updateAfford() {
+    if (!this.priv) return;
+    for (const el of document.querySelectorAll('[data-aff]')) {
+      const p = +el.dataset.aff, pp = this.priv.planets[p];
+      if (!pp) continue;
+      const row = el.closest('.row');
+      let cost = el.dataset.cost.split(',').map(Number);
+      if (el.dataset.unit) {
+        // ships and defences: show the total for the number typed in
+        const inp = row && row.querySelector('[data-count]');
+        const n = Math.max(1, Math.min(1000, parseInt((inp && inp.value) || '1', 10) || 1));
+        cost = cost.map((c) => c * n);
+        const label = row && row.querySelector('.rc2 .cl');
+        if (label) label.textContent = n > 1 ? `Total for ${n}` : 'Each';
+      }
+      const have = this.res(p);
+      const chips = row && row.querySelector('.rc2 .chips');
+      if (chips) { const h = costHtml(cost, have); if (chips._h !== h) { chips.innerHTML = h; chips._h = h; } }
+      const info = affordInfo(cost, have, pp.rate, pp.cap);
+      if (info.ok && row && row.dataset.lock) info.html = '✓ Enough resources, once unlocked';
+      if (el._h !== info.html) { el.innerHTML = info.html; el._h = info.html; }
+      el.className = `aff ${info.ok ? 'ok' : 'short'}`;
+      if (row && !row.dataset.lock) {
+        const btn = row.querySelector(':scope > button, .buy button');
+        if (btn) btn.disabled = !info.ok;
+      }
+    }
+  }
+
   // ------------------------------------------------------------ per-second updates
   tick() {
     const now = this.now();
+    this.updateAfford();
     for (const el of document.querySelectorAll('[data-end]')) el.textContent = fmtDur(+el.dataset.end - now);
     for (const el of document.querySelectorAll('[data-ps]')) {
       const s = +el.dataset.ps, e = +el.dataset.pe;
@@ -299,12 +336,13 @@ export class UI {
       for (const [tk, need] of Object.entries((B.req && B.req.tech) || {})) if (!why && tech(this.me, tk) < need) why = `Needs ${TECHS[tk].name} ${need}`;
       if (!why && pp.q.length >= 4) why = 'Queue full';
       const cost = buildingCost(k, next, gp);
-      const short = !why && cost.some((c, i) => res[i] + 1e-6 < c);
-      html += `<div class="row ${why ? 'locked' : ''}">
+      const top = next > buildingMax(k);
+      html += `<div class="row ${why ? 'locked' : ''}" ${why ? 'data-lock="1"' : ''}>
         <div class="rn"><b>${esc(buildingName(k, gp))}</b> <span class="lv">${cur ? `Lv ${cur}` : 'not built'}</span>${queued ? `<span class="qd">→ ${cur + queued}</span>` : ''}
           <div class="rd">${esc(B.desc)}</div></div>
-        <div class="rc2">${why ? `<span class="why">${esc(why)}</span>` : `${costHtml(cost, res)}<span class="tm">⏱ ${fmtDur(buildingTime(k, next, gp, this.me))}</span>`}</div>
-        <button data-act="build" data-p="${id}" data-k="${k}" ${why || short ? 'disabled' : ''}>${cur + queued ? `Lv ${next}` : 'Build'}</button>
+        <div class="rc2">${top ? '' : `<span class="cl">${cur + queued ? `Lv ${next} costs` : 'Costs'}</span><span class="chips">${costHtml(cost, res)}</span><span class="tm">⏱ ${fmtDur(buildingTime(k, next, gp, this.me))}</span>`}${why ? `<span class="why">${esc(why)}</span>` : ''}</div>
+        ${top ? '' : this.affordSlot(id, cost)}
+        <button data-act="build" data-p="${id}" data-k="${k}" disabled>${cur + queued ? `Lv ${next}` : 'Build'}</button>
       </div>`;
     }
     return html;
@@ -336,10 +374,11 @@ export class UI {
       if (!why && pp.uq.length >= 8) why = 'Queue full';
       const have = isShip ? (pp.ships[k] || 0) : (pp.def[k] || 0);
       const stats = `<span title="Attack">⚔${num(D.atk)}</span><span title="Shield">⛨${num(D.sh)}</span><span title="Hull">♥${num(D.hp)}</span>${isShip ? `<span title="Speed">»${D.speed}</span>${D.cargo ? `<span title="Cargo">▣${num(D.cargo)}</span>` : ''}` : ''}`;
-      return `<div class="row ${why ? 'locked' : ''}">
+      return `<div class="row ${why ? 'locked' : ''}" ${why ? 'data-lock="1"' : ''}>
         <div class="rn"><b>${esc(D.name)}</b> <span class="lv">${have ? `${have} here` : ''}</span><div class="rd">${esc(D.desc)}</div><div class="stats">${stats}</div></div>
-        <div class="rc2">${why ? `<span class="why">${esc(why)}</span>` : `${costHtml(D.cost, res)}<span class="tm">⏱ ${fmtDur(unitTime(k, pp, this.me, gp))} each</span>`}</div>
-        ${why ? '<button disabled>Build</button>' : `<div class="buy"><input id="n-${k}" type="number" min="1" max="1000" value="1"><button data-act="unit" data-p="${id}" data-k="${k}">Build</button></div>`}
+        <div class="rc2"><span class="cl">Each</span><span class="chips">${costHtml(D.cost, res)}</span><span class="tm">⏱ ${fmtDur(unitTime(k, pp, this.me, gp))} each</span>${why ? `<span class="why">${esc(why)}</span>` : ''}</div>
+        ${this.affordSlot(id, D.cost, k)}
+        ${why ? '<button disabled>Build</button>' : `<div class="buy"><input id="n-${k}" type="number" min="1" max="1000" value="1" data-count="${k}"><button data-act="unit" data-p="${id}" data-k="${k}" disabled>Build</button></div>`}
       </div>`;
     };
     html += '<h4 class="grp">Ships</h4>' + SHIP_KEYS.map((k) => row(k, SHIPS[k], true)).join('');
@@ -424,7 +463,7 @@ export class UI {
   tab_research() {
     const me = this.me;
     const mine = this.myPlanets();
-    const pay = this.app.selected != null && this.isMine(this.app.selected) ? this.app.selected : me.home;
+    const pay = this.payFrom != null && this.isMine(this.payFrom) ? this.payFrom : this.app.selected != null && this.isMine(this.app.selected) ? this.app.selected : me.home;
     const r = me.research;
     const payRes = this.priv.planets[pay] ? this.res(pay) : [0, 0, 0];
     const cur = r ? `<div class="sect current"><h4>Researching ${esc(TECHS[r.k].name)} ${r.lvl}</h4><div class="bar"><i data-ps="${r.start}" data-pe="${r.end}"></i></div><div>Done in <b data-end="${r.end}"></b> (${clock(r.end)}) <button class="link" data-act="cancel-research">cancel</button></div></div>` : '';
@@ -434,12 +473,13 @@ export class UI {
       const need = techLabNeed(k, next);
       const cost = techCost(k, next);
       let why = r ? 'Busy' : me.labs < need ? `Needs ${need} lab levels` : '';
-      return `<div class="row ${why && why !== 'Busy' ? 'locked' : ''}"><div class="rn"><b>${T.name}</b> <span class="lv">Lv ${L}</span><div class="rd">${esc(T.desc)}</div></div>
-        <div class="rc2">${costHtml(cost, payRes)}<span class="tm">⏱ ${fmtDur(techTime(k, next, me.labs))}</span>${why ? `<span class="why">${why}</span>` : ''}</div>
-        <button data-act="research" data-k="${k}" ${why || cost.some((c, i) => payRes[i] < c) ? 'disabled' : ''}>Lv ${next}</button></div>`;
+      return `<div class="row ${why && why !== 'Busy' ? 'locked' : ''}" ${why ? 'data-lock="1"' : ''}><div class="rn"><b>${T.name}</b> <span class="lv">Lv ${L}</span><div class="rd">${esc(T.desc)}</div></div>
+        <div class="rc2"><span class="cl">Lv ${next} costs</span><span class="chips">${costHtml(cost, payRes)}</span><span class="tm">⏱ ${fmtDur(techTime(k, next, me.labs))}</span>${why ? `<span class="why">${why === 'Busy' ? 'Another research is running' : why}</span>` : ''}</div>
+        ${this.priv.planets[pay] ? this.affordSlot(pay, cost) : ''}
+        <button data-act="research" data-k="${k}" disabled>Lv ${next}</button></div>`;
     }).join('');
     return `${cur}<div class="kv"><label>Pay from</label><select id="pay-from">${opts}</select></div>
-      <div class="hint">Research covers your whole empire. Research Lab levels across all your planets add up: they unlock techs and speed research (now ${me.labs}).</div>${rows}`;
+      <div class="hint">Research covers your whole empire, but it is paid from one planet's stockpile. Research Lab levels across all your planets add up: they unlock techs and speed research (now ${me.labs}).</div>${rows}`;
   }
 
   tab_routes() {

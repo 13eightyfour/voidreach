@@ -13,8 +13,26 @@ export function num(v) {
 }
 export const RES_LABEL = ['Ore', 'Crystal', 'Gas'];
 export const RES_CLASS = ['ore', 'cry', 'gas'];
+// labelled cost chips; red where this planet doesn't have enough
 export function costHtml(cost, have) {
-  return cost.map((c, i) => (c > 0 ? `<span class="rc ${RES_CLASS[i]}${have && (have[i] || 0) + 1e-6 < c ? ' short' : ''}" title="${RES_LABEL[i]}">${num(c)}</span>` : '')).join('');
+  return cost.map((c, i) => (c > 0 ? `<span class="rc ${RES_CLASS[i]}${have && (have[i] || 0) + 1e-6 < c ? ' short' : ''}" title="${RES_LABEL[i]}${have ? `: you have ${num(have[i] || 0)}` : ''}"><i>${RES_LABEL[i]}</i> ${num(c)}</span>` : '')).join('');
+}
+// "✓ Affordable" or what's missing and when this planet's production covers it
+export function affordInfo(cost, have, rate, cap) {
+  const short = cost.map((c, i) => Math.max(0, Math.ceil(c - (have[i] || 0))));
+  if (short.every((v) => v <= 0)) return { ok: true, html: '✓ Affordable now' };
+  const parts = short.map((v, i) => (v > 0 ? `${num(v)} ${RES_LABEL[i]}` : '')).filter(Boolean).join(', ');
+  if (cap && cost.some((c) => c > cap)) return { ok: false, html: `Short ${parts} · needs a bigger Storage Depot (holds ${num(cap)})` };
+  let hours = 0;
+  for (let i = 0; i < 3; i++) if (short[i] > 0) hours = Math.max(hours, rate && rate[i] > 0 ? short[i] / rate[i] : Infinity);
+  const when = hours === Infinity ? 'not produced here, so ship some in' : `affordable in ${fmtDurH(hours)}`;
+  return { ok: false, html: `Short ${parts} · ${when}` };
+}
+function fmtDurH(h) {
+  const m = Math.ceil(h * 60);
+  if (m < 60) return `${m}m`;
+  if (m < 48 * 60) return `${Math.floor(m / 60)}h ${m % 60}m`;
+  return `${Math.round(m / 1440)}d`;
 }
 export function clock(t) {
   const d = new Date(t);
